@@ -256,8 +256,10 @@ def main():
     ticker, market = render_sidebar()
     currency_symbol = "₹" if market == "INDIA" or ticker.endswith((".NS", ".BO")) else "$"
     
-    st.title("🚀 Market Intelligence Dashboard")
+    st.title("🌎 Market Intelligence Dashboard")
     st.caption(f"Real-time Alpha Generation for {ticker} ({market})")
+
+    render_trading_terminal(ticker, currency_symbol)
     
     data = get_stock_data(ticker)
     if data.empty:
@@ -339,7 +341,7 @@ def main():
     else:
         st.caption("Market movers temporarily unavailable.")
 
-    render_trading_terminal(ticker, currency_symbol)
+    #render_trading_terminal(ticker, currency_symbol)
 
     # --- HEATMAP SECTION ---
     st.write("")
