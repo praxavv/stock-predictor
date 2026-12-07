@@ -116,29 +116,36 @@ def get_live_price(ticker):
 
 @st.cache_data(ttl=300)
 def get_batch_prices(tickers):
-    if not tickers: return {}
-    try:
-        data = yf.download(tickers, period="1d", interval="1m", progress=False)
-        prices = {}
-        if isinstance(data.columns, pd.MultiIndex):
-            for t in tickers:
-                try:
-                    prices[t] = float(data['Close'][t].iloc[-1])
-                except: continue
-        else:
-            if len(tickers) == 1:
-                prices[tickers[0]] = float(data['Close'].iloc[-1])
-        return prices
-    except:
+    if not tickers:
         return {}
 
-@st.cache_data(ttl=600, show_spinner="Updating Market Heatmap...")
-def get_heatmap_data(all_market_tickers):
+    def _fetch(period, interval):
+        raw = yf.download(tickers, period=period, interval=interval, progress=False)
+        found = {}
+        if raw.empty:
+            return found
+        if isinstance(raw.columns, pd.MultiIndex):
+            close_df = raw["Close"]
+            for t in tickers:
+                if t in close_df.columns:
+                    s = close_df[t].dropna()
+                    if not s.empty:
+                        found[t] = float(s.iloc[-1])
+        else:
+            s = raw["Close"].dropna()
+            if not s.empty and len(tickers) == 1:
+                found[tickers[0]] = float(s.iloc[-1])
+        return found
+
     try:
-        data = yf.download(all_market_tickers, period="1mo", interval="1d", auto_adjust=True, progress=False)
-        return data
-    except:
-        return pd.DataFrame()
+        prices = _fetch("1d", "1m")
+        missing = [t for t in tickers if t not in prices]
+        if missing:
+            # Fallback to 5d/15m outside active 1m market hours
+            prices.update(_fetch("5d", "15m"))
+        return prices
+    except Exception:
+        return {}
 
 def render_trading_terminal(ticker, currency_symbol):
     st.markdown("---")
@@ -221,9 +228,9 @@ def render_trading_terminal(ticker, currency_symbol):
         
         with col_context:
             st.write("**Recent Price Action**")
-            data = get_stock_data(ticker, period="5d", interval="15m")
+            data = get_stock_data(ticker, period="1d", interval="15m")
             if not data.empty:
-                fig = go.Figure(data=[go.Candlestick(x=data.index, open=data['Open'], high=data['High'], low=data['Low'], close=data['Close'])])
+                fig = go.Figure(data=[go.Scatter(x=data.index, y=data['Close'], mode="lines", name="Close")])
                 fig.update_layout(template="plotly_dark", height=250, margin=dict(l=0,r=0,t=0,b=0), xaxis_rangeslider_visible=False)
                 st.plotly_chart(fig, use_container_width=True)
 
@@ -232,24 +239,37 @@ def render_trading_terminal(ticker, currency_symbol):
             st.write("**Active Positions**")
             df_h = []
             for t, d in st.session_state.paper_holdings.items():
-                cp = current_prices.get(t, d['avg_price'])
+                raw_cp = current_prices.get(t, d['avg_price'])
+                cp = float(d['avg_price']) if raw_cp is None or pd.isna(raw_cp) else float(raw_cp)
                 val = cp * d['quantity']
                 pnl = (cp - d['avg_price']) * d['quantity']
                 df_h.append({
-                    "Ticker": t, 
-                    "Quantity": d['quantity'], 
-                    "Avg Cost": round(d['avg_price'], 2),
-                    "Market Value": round(val, 2),
-                    "P&L": round(pnl, 2),
-                    "Change %": f"{((cp/d['avg_price'])-1)*100:.2f}%"
+                    "Ticker": t,
+                    "Quantity": d['quantity'],
+                    "Avg Cost": f"{d['avg_price']:.2f}",
+                    "Market Value": f"{val:.2f}",
+                    "P&L": f"{pnl:.2f}",
+                    "Change %": f"{((cp / d['avg_price']) - 1) * 100:.2f}%"
                 })
             st.dataframe(pd.DataFrame(df_h), use_container_width=True, hide_index=True)
-        else: st.info("No active holdings.")
+        else:
+            st.info("No active holdings.")
         
         if st.session_state.paper_history:
             st.markdown("---")
             st.write("**Trade History**")
             st.dataframe(pd.DataFrame(st.session_state.paper_history[::-1]), use_container_width=True, hide_index=True)
+
+@st.cache_data(ttl=300)
+def get_heatmap_data(tickers):
+    if not tickers:
+        return pd.DataFrame()
+    try:
+        df = yf.download(tickers, period="5d", interval="1d", group_by="column", progress=False)
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()            
+
 
 def main():
     init_paper_trading()
