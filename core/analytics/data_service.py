@@ -1,102 +1,60 @@
-import yfinance as yf
+import logging
 import pandas as pd
 import streamlit as st
-import logging
+import yfinance as yf
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+OHLCV = ["Open", "High", "Low", "Close", "Volume"]
+
+
+class NoDataError(Exception):
+    pass
+
+
+def _normalize(df: pd.DataFrame) -> pd.DataFrame:
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
+        df.columns = df.columns.get_level_values(0)
+    df = df.sort_index()
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    cols = [c for c in OHLCV if c in df.columns]
+    return df[cols].dropna(subset=["Close"]) if "Close" in cols else pd.DataFrame()
+
 
 @st.cache_data(ttl=3600, show_spinner="Fetching market data...")
+def _fetch(ticker: str, period: str, interval: str) -> pd.DataFrame:
+    df = _normalize(yf.download(ticker, period=period, interval=interval,
+                                auto_adjust=True, progress=False))
+    if df.empty:
+        raise NoDataError(ticker)  # exceptions are not cached
+    return df
+
+
 def get_stock_data(ticker: str, period: str = "1y", interval: str = "1d") -> pd.DataFrame:
-    """
-    Fetch historical stock data from yfinance with multiple fallback mechanisms.
-    Ensures that "No data available" is avoided by trying alternative fetch methods and periods.
-    """
     try:
-        logger.info(f"Downloading data for {ticker} (Period: {period}, Interval: {interval})")
-        
-        # Attempt 1: Standard yf.download
-        data = yf.download(ticker, period=period, interval=interval, auto_adjust=True, progress=False)
-
-        # Fallback 1: If empty, try Ticker.history (sometimes more reliable for single tickers)
-        if data is None or data.empty:
-            logger.warning(f"yf.download returned empty for {ticker}. Trying Ticker.history fallback...")
-            t = yf.Ticker(ticker)
-            data = t.history(period=period, interval=interval)
-
-        # Fallback 2: If still empty and a short period was requested, try a longer one
-        if (data is None or data.empty) and period not in ["max", "10y", "5y"]:
-            fallback_period = "1y" if period in ["1d", "5d", "1mo"] else "max"
-            logger.warning(f"Still no data for {ticker} with {period}. Trying fallback period: {fallback_period}")
-            data = yf.download(ticker, period=fallback_period, interval=interval, auto_adjust=True, progress=False)
-
-        if data is None or data.empty:
-            logger.error(f"Exhausted all fallbacks for {ticker}. No data found.")
-            return pd.DataFrame()
-
-        # Handle MultiIndex columns (yfinance 0.2.x quirk)
-        if isinstance(data.columns, pd.MultiIndex):
-            data.columns = data.columns.get_level_values(0)
-
-        # Standardize columns and index
-        data.index = pd.to_datetime(data.index)
-        data.sort_index(inplace=True)
-        
-        # Clean up column names (strip any whitespace)
-        data.columns = [str(col).strip() for col in data.columns]
-
-        # Drop rows where critical data is NaN (often happens at the end of the DF for live/closed markets)
-        data.dropna(subset=['Close'], inplace=True)
-
-        # Ensure standard OHLCV columns exist
-        required_cols = ['Open', 'High', 'Low', 'Close', 'Volume']
-        
-        # If some columns are missing, try to map them or fill if it's just 'Adj Close' vs 'Close'
-        if 'Close' not in data.columns and 'Adj Close' in data.columns:
-            data['Close'] = data['Adj Close']
-            
-        if not all(col in data.columns for col in required_cols):
-             # Final attempt: if we have most data but missing something, don't just fail if we have Close
-             if 'Close' in data.columns:
-                 logger.warning(f"Missing some OHLCV columns for {ticker}, but 'Close' is present. Proceeding.")
-                 # Fill missing required columns with Close price as a last resort to avoid "No data available"
-                 for col in required_cols:
-                     if col not in data.columns:
-                         data[col] = data['Close'] if col != 'Volume' else 0
-             else:
-                 logger.error(f"Missing critical 'Close' column in data for {ticker}")
-                 return pd.DataFrame()
-
-        return data
-
-    except Exception as e:
-        logger.error(f"Error fetching data for {ticker}: {str(e)}")
+        return _fetch(ticker.strip().upper(), period, interval)
+    except NoDataError:
+        logger.warning("No data for %s", ticker)
         return pd.DataFrame()
 
-@st.cache_data(ttl=86400, show_spinner="Fetching company financials...")
-def get_company_info(ticker_symbol: str) -> dict:
-    """
-    Fetch company information (Market Cap, Total Cash, etc.) with 24h caching.
-    """
-    try:
-        ticker = yf.Ticker(ticker_symbol)
-        info = ticker.info
-        return {
-            "marketCap": info.get("marketCap", 0),
-            "totalCash": info.get("totalCash", 0),
-            "longName": info.get("longName", ticker_symbol),
-            "shortName": info.get("shortName", ticker_symbol),
-            "sector": info.get("sector", "Unknown"),
-            "industry": info.get("industry", "Unknown")
-        }
-    except Exception as e:
-        logger.error(f"Error fetching info for {ticker_symbol}: {str(e)}")
-        return {}
+
+def fetch_batch_stock_data(tickers, period="1y", interval="1d") -> dict[str, pd.DataFrame]:
+    out = {}
+    for t in dict.fromkeys(t.strip().upper() for t in tickers if t and t.strip()):
+        df = get_stock_data(t, period, interval)
+        if not df.empty:
+            out[t] = df
+    return out
+
+
+@st.cache_data(ttl=86400)
+def get_company_info(ticker: str) -> dict:
+    info = yf.Ticker(ticker).info
+    if not info:
+        raise NoDataError(ticker)
+    keys = ["marketCap", "totalCash", "longName", "shortName", "sector", "industry"]
+    return {k: info.get(k) for k in keys}
+
 
 def validate_ticker(ticker: str) -> bool:
-    """Check if a ticker exists and has recent data."""
-    if not ticker:
-        return False
-    data = yf.download(ticker, period="5d", progress=False)
-    return not data.empty
+    return not get_stock_data(ticker, period="5d").empty

@@ -164,11 +164,12 @@ def render_trading_terminal(ticker, currency_symbol):
     total_pnl = total_val - 1000000.0
     pnl_pct = (total_pnl / 1000000.0) * 100
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Cash Balance", f"{currency_symbol}{st.session_state.paper_balance:,.2f}")
-    m2.metric("Portfolio Value", f"{currency_symbol}{total_val:,.2f}")
-    m3.metric("Total P&L", f"{currency_symbol}{total_pnl:,.2f}", delta=f"{pnl_pct:.2f}%")
-    m4.metric("Holdings", len(st.session_state.paper_holdings))
+    m1, m2, m3, m4 = st.columns([1.0, 0.55, 1.0, 1.0], gap="small")
+    
+    m1.metric("Invested Value", f"{currency_symbol}{total_holdings_val:,.2f}")
+    m2.metric("ROI", f"{pnl_pct:.2f}%", delta=f"{currency_symbol}{total_pnl:,.2f}")
+    m3.metric("Portfolio Value", f"{currency_symbol}{total_val:,.2f}")
+    m4.metric("Balance", f"{currency_symbol}{st.session_state.paper_balance:,.2f}")
 
     tab_exec, tab_port = st.tabs(["🚀 Execution", "📂 My Holdings & History"])
 

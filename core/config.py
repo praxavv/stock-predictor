@@ -23,7 +23,7 @@ MARKET_SEGMENTS = {
         "Consumer Discretionary": ["TATAMOTORS.NS", "M&M.NS", "MARUTI.NS", "TITAN.NS", "ASIANPAINT.NS", "EICHERMOT.NS"],
         "Health Care": ["SUNPHARMA.NS", "DRREDDY.NS", "CIPLA.NS", "APOLLOHOSP.NS", "DIVISLAB.NS"],
         "Communication Services": ["BHARTIARTL.NS", "JIOFIN.NS", "IDEA.NS", "TATACOMM.NS"],
-        "Materials": ["TATASTEEL.NS", "JSWSTEEL.NS", "ULTRACEMCO.NS", "HINDALCO.NS", "GRASIM.NS"],
+        "Materials": ["TATASTEEL.NS", "JSWSTEEL.NS", "ULTRACEMCO.NS", "HINDALCO.NS", "GOLDBEES.NS"],
         "Industrials": ["LT.NS", "ADANIENT.NS", "HAL.NS", "BEL.NS", "SIEMENS.NS", "ABB.NS"],
         "Utilities": ["ADANIGREEN.NS", "POWERGRID.NS", "ADANIPORTS.NS", "TATAPOWER.NS"],
         "Real Estate": ["DLF.NS", "LODHA.NS", "GODREJPROP.NS"]
