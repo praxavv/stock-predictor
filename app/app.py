@@ -158,14 +158,15 @@ def render_market_chart():
 
 
 def _read_navigation_preferences(value):
+    empty_preferences = {"page": None, "market": None, "ticker": None}
     if not isinstance(value, str):
-        return {}
+        return empty_preferences
     try:
         preferences = json.loads(value)
     except json.JSONDecodeError:
-        return {}
+        return empty_preferences
     if not isinstance(preferences, dict):
-        return {}
+        return empty_preferences
 
     page_title = preferences.get("page")
     if page_title not in {"Home", "Dashboard", "Analysis", "Backtester", "AI"}:
