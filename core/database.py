@@ -12,7 +12,6 @@ Required Streamlit secrets (`.streamlit/secrets.toml`):
 Required Supabase tables:
   - users (username, email, password, balance)
   - portfolios (username, holdings, history)
-  - auth_tokens (token, username)
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -123,6 +122,33 @@ def authenticate_user(username: str, password: str) -> bool:
         return False
 
 
+def get_username_by_email(email: str) -> str | None:
+    """Find an existing profile matching a Google-verified email."""
+    normalized_email = email.strip()
+    if not normalized_email:
+        return None
+
+    pattern = (
+        normalized_email
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    result = (
+        _get_client()
+        .table("users")
+        .select("username")
+        .ilike("email", pattern)
+        .limit(2)
+        .execute()
+    )
+    if not result.data:
+        return None
+    if len(result.data) > 1:
+        raise ValueError("Multiple Supabase profiles match the Google email")
+    return result.data[0]["username"]
+
+
 def get_user_data(username: str) -> dict | None:
     """Fetch balance, holdings, and trade history for a user."""
     client = _get_client()
@@ -177,51 +203,6 @@ def save_user_data(
             .eq("username", username) \
             .execute()
 
-    except Exception:
-        pass
-
-
-def save_auth_token(username: str, token: str) -> None:
-    """Store a session token for a logged-in user."""
-    client = _get_client()
-    try:
-        client.table("auth_tokens").insert({
-            "token": token,
-            "username": username,
-        }).execute()
-    except Exception:
-        pass
-
-
-def get_user_by_token(token: str) -> str | None:
-    """Look up the username associated with a session token."""
-    if not token:
-        return None
-    client = _get_client()
-    try:
-        res = (
-            client.table("auth_tokens")
-            .select("username")
-            .eq("token", token)
-            .execute()
-        )
-        if res.data:
-            return res.data[0]["username"]
-        return None
-    except Exception:
-        return None
-
-
-def delete_auth_token(token: str) -> None:
-    """Delete a session token on logout."""
-    if not token:
-        return
-    client = _get_client()
-    try:
-        client.table("auth_tokens") \
-            .delete() \
-            .eq("token", token) \
-            .execute()
     except Exception:
         pass
 

@@ -3,11 +3,13 @@ app/components/components.py
 Shared UI components: sidebar, account management, metric cards, etc.
 """
 
-import secrets
+import logging
 from typing import Dict
 import streamlit as st
 from core.config import MARKET_SEGMENTS
 import core.database as db
+
+logger = logging.getLogger(__name__)
 
 
 def _save_market_selection() -> None:
@@ -20,7 +22,7 @@ def _save_ticker_selection() -> None:
 
 def _reset_session() -> None:
     st.session_state.user = None
-    st.session_state.auth_token = None
+    st.session_state.auth_email = None
     st.session_state.paper_balance = 1_000_000.0
     st.session_state.paper_holdings = {}
     st.session_state.paper_history = []
@@ -37,69 +39,74 @@ def _load_user_into_session(username: str) -> bool:
     return True
 
 
+def _oidc_is_configured() -> bool:
+    auth_config = st.secrets.get("auth", {})
+    required_keys = (
+        "redirect_uri",
+        "cookie_secret",
+        "client_id",
+        "client_secret",
+        "server_metadata_url",
+    )
+    return all(auth_config.get(key) for key in required_keys)
+
+
+def _google_login_button(label: str) -> None:
+    if _oidc_is_configured():
+        st.button(label, width="stretch", type="primary", on_click=st.login)
+    else:
+        st.error("Google sign-in is not configured. See the OIDC setup instructions.")
+
+
 @st.dialog("🔐 Account Management")
 def account_management_dialog():
-    mode = st.radio("Mode", ["Login", "Sign Up"], horizontal=True)
-    username = st.text_input("Username")
-    email = st.text_input("Email") if mode == "Sign Up" else None
-    password = st.text_input("Password", type="password")
-
-    if st.button("Confirm", width="stretch"):
-        if not username or not password:
-            st.error("Please fill all fields")
-            return
-
-        if mode == "Sign Up":
-            if not email:
-                st.error("Email is required for signup")
-                return
-            if db.create_user(username, email, password):
-                st.success("Account created! Please switch to Login.")
-            else:
-                st.error("Username already exists.")
-        else:
-            if db.authenticate_user(username, password) and _load_user_into_session(username):
-                token = secrets.token_urlsafe(24)
-                db.save_auth_token(username, token)
-                st.session_state.auth_token = token
-                st.query_params["auth"] = token
-                st.success("Welcome back!")
-                st.rerun()
-            else:
-                st.error("Invalid credentials.")
+    st.write("Sign in with the Google account linked to your existing profile.")
+    _google_login_button("Continue with Google")
 
 
 def render_account_section():
-    if "user" not in st.session_state:
-        _reset_session()
+    st.query_params.pop("auth", None)
 
-    if not st.session_state.user and "auth" in st.query_params:
-        token = st.query_params["auth"]
-        username = db.get_user_by_token(token)
-        if username and _load_user_into_session(username):
-            st.session_state.auth_token = token
-            st.rerun()
-        else:
-            st.query_params.pop("auth", None)
-
-    if st.session_state.user:
-        token = st.session_state.get("auth_token") or st.query_params.get("auth")
-        if token:
-            st.session_state.auth_token = token
-            st.query_params["auth"] = token
-
-    if st.session_state.user:
-        st.success(f"Logged in: **{st.session_state.user}**")
-        if st.button("Logout", width="stretch"):
-            token = st.query_params.get("auth") or st.session_state.get("auth_token")
-            if token:
-                db.delete_auth_token(token)
-            st.query_params.pop("auth", None)
+    if not getattr(st.user, "is_logged_in", False):
+        if "user" not in st.session_state or st.session_state.user is not None:
             _reset_session()
-            st.rerun()
+        _google_login_button("🔐 Sign in with Google")
+        return
+
+    email = st.user.get("email")
+    if not email or st.user.get("email_verified") is not True:
+        _reset_session()
+        st.error("Google did not provide a verified email address.")
+        st.button("Sign out", width="stretch", on_click=st.logout)
+        return
+
+    if st.session_state.get("auth_email") == email:
+        username = st.session_state.get("user")
     else:
-        if st.button("🔐 Open Account / Login", width="stretch", type="primary"):
-            account_management_dialog()
+        try:
+            username = db.get_username_by_email(email)
+        except Exception:
+            logger.exception("Google account lookup in Supabase failed")
+            _reset_session()
+            st.error("Could not verify your account against Supabase. Check the app logs.")
+            st.button("Sign out", width="stretch", on_click=st.logout)
+            return
+
+    if not username:
+        _reset_session()
+        st.error("No existing profile matches this Google email.")
+        st.button("Sign out", width="stretch", on_click=st.logout)
+        return
+
+    if st.session_state.get("user") != username and not _load_user_into_session(username):
+        _reset_session()
+        st.error("Could not load your profile from Supabase.")
+        st.button("Sign out", width="stretch", on_click=st.logout)
+        return
+
+    st.session_state.auth_email = email
+    st.success(f"Logged in: **{username}**")
+    st.button("Logout", width="stretch", on_click=st.logout)
 
 
 def render_metric_cards(metrics: Dict, symbol: str = "$"):

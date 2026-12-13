@@ -194,9 +194,6 @@ with st.sidebar:
                 "market": st.session_state.market,
                 "ticker": st.session_state.ticker,
             }
-            auth_token = st.session_state.get("auth_token") or st.query_params.get("auth")
-            if auth_token:
-                query_params["auth"] = auth_token
             st.switch_page(nav_page, query_params=query_params)
 
 page.run()

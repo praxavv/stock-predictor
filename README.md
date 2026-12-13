@@ -42,7 +42,7 @@ Built with a focus on data integrity and modularity:
 - **Market Intelligence Dashboard**: Real-time signal tracking with interactive Plotly candlestick overlays and technical metric cards.
 - **Institutional Treemaps**: Sector-wide performance visualization with dynamic sizing (Market Cap vs. Cash Value) for US and Indian indices.
 - **Strategy Lab**: A dedicated environment for simulating `MA_CROSS` and `BUY_AND_HOLD` strategies across 1y to 10y historical lookbacks.
-- **Account Management**: Secure, persistent user sessions with encrypted credential handling.
+- **Account Management**: Persistent Google sign-in through Streamlit OIDC; existing Supabase profiles are matched by verified email.
 
 ---
 
@@ -75,6 +75,30 @@ Built with a focus on data integrity and modularity:
     ```
     Use this entrypoint for all pages; it owns shared navigation and market
     selection state.
+
+### Google OIDC setup
+
+Configure a Google OAuth client and add its redirect URI in Google Cloud:
+
+- Local: `http://localhost:8501/oauth2callback`
+- Streamlit Community Cloud: `https://<your-app>.streamlit.app/oauth2callback`
+
+Add these values to `.streamlit/secrets.toml` locally and to the app's Secrets
+settings in Streamlit Community Cloud. Keep the cookie secret and client secret
+private.
+
+```toml
+[auth]
+redirect_uri = "http://localhost:8501/oauth2callback"
+cookie_secret = "<long-random-secret>"
+client_id = "<google-client-id>"
+client_secret = "<google-client-secret>"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+Use the deployed redirect URI in the Cloud secrets configuration. Users must
+sign in with the Google account whose verified email matches an existing
+Supabase profile.
 
 ---
 *Developed by Pranav as a rigorous environment for financial innovation and experimental data science.*
