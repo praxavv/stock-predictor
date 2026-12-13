@@ -235,6 +235,17 @@ if "market" not in st.session_state and "market" not in st.query_params and pref
 if "ticker" not in st.session_state and "ticker" not in st.query_params and preferences["ticker"]:
     st.session_state.ticker = preferences["ticker"]
 
+if restore_page and restore_page != "Home":
+    target_page = next(nav_page for nav_page in pages if nav_page.title == restore_page)
+    st.switch_page(
+        target_page,
+        query_params={
+            "market": preferences["market"] or st.session_state.get("market", "USA"),
+            "ticker": preferences["ticker"] or st.session_state.get("ticker", "AAPL"),
+            "_selected_page": restore_page,
+        },
+    )
+
 render_sidebar()
 cookie_manager.set(
     "stock_predictor_navigation",
