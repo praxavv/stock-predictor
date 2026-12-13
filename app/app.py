@@ -184,7 +184,19 @@ pages = [
     st.Page("pages/01_Ai.py", title="AI", icon="🤖"),
 ]
 
-page = st.navigation(pages)
+page = st.navigation(pages, position="hidden")
 
 render_sidebar()
+with st.sidebar:
+    for nav_page in pages:
+        if st.button(nav_page.title, key=f"navigate_{nav_page.title}", width="stretch"):
+            query_params = {
+                "market": st.session_state.market,
+                "ticker": st.session_state.ticker,
+            }
+            auth_token = st.session_state.get("auth_token") or st.query_params.get("auth")
+            if auth_token:
+                query_params["auth"] = auth_token
+            st.switch_page(nav_page, query_params=query_params)
+
 page.run()
