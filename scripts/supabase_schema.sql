@@ -15,6 +15,11 @@ create table if not exists users (
     balance   double precision not null default 1000000.0
 );
 
+-- Before creating this index on an existing database, reconcile any duplicate
+-- emails. Google OIDC maps each verified email to exactly one existing profile.
+create unique index if not exists users_email_unique_ci
+    on users (lower(btrim(email)));
+
 -- Portfolios table
 -- holdings is a JSON object  { "AAPL": {"quantity": 10, "avg_price": 150.0, "date": "26 Nov 2025"}, ... }
 -- history  is a JSON array   [{"Date/Time": "10:30, 26 Nov 2025", "Ticker": "AAPL", "Type": "BUY", ...}, ...]

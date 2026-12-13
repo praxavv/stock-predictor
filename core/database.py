@@ -21,6 +21,10 @@ import streamlit as st
 from supabase import create_client, Client
 
 
+class AmbiguousProfileEmailError(ValueError):
+    """Raised when an email maps to multiple Supabase profiles."""
+
+
 @st.cache_resource(show_spinner=False)
 def _get_client() -> Client:
     """Return a cached Supabase client. Reads credentials from st.secrets."""
@@ -145,7 +149,9 @@ def get_username_by_email(email: str) -> str | None:
     if not result.data:
         return None
     if len(result.data) > 1:
-        raise ValueError("Multiple Supabase profiles match the Google email")
+        raise AmbiguousProfileEmailError(
+            "Multiple Supabase profiles match the Google email"
+        )
     return result.data[0]["username"]
 
 

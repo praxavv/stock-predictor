@@ -43,6 +43,7 @@ Built with a focus on data integrity and modularity:
 - **Institutional Treemaps**: Sector-wide performance visualization with dynamic sizing (Market Cap vs. Cash Value) for US and Indian indices.
 - **Strategy Lab**: A dedicated environment for simulating `MA_CROSS` and `BUY_AND_HOLD` strategies across 1y to 10y historical lookbacks.
 - **Account Management**: Persistent Google sign-in through Streamlit OIDC; existing Supabase profiles are matched by verified email.
+- **Navigation persistence**: The selected page, market, and ticker are kept in a same-site browser preference cookie for 24 hours so they survive the OIDC redirect. This cookie does not contain authentication data.
 
 ---
 

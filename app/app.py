@@ -1,14 +1,19 @@
 import streamlit as st
 import sys
 import os
+import json
 from datetime import datetime
+from urllib.parse import urlparse
 
 import yfinance as yf
+import extra_streamlit_components as stx
 
 # Add the project root and app directory to the python path
 root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(root_dir)
 sys.path.append(os.path.join(root_dir, 'app'))
+
+from core.config import MARKET_SEGMENTS
 
 # Page Configuration
 st.set_page_config(
@@ -152,6 +157,31 @@ def render_market_chart():
     )
 
 
+def _read_navigation_preferences(value):
+    if not isinstance(value, str):
+        return {}
+    try:
+        preferences = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(preferences, dict):
+        return {}
+
+    page_title = preferences.get("page")
+    if page_title not in {"Home", "Dashboard", "Analysis", "Backtester", "AI"}:
+        page_title = None
+
+    market = preferences.get("market")
+    if market not in MARKET_SEGMENTS:
+        market = None
+
+    ticker = preferences.get("ticker")
+    if not isinstance(ticker, str):
+        ticker = None
+
+    return {"page": page_title, "market": market, "ticker": ticker}
+
+
 def main():
     st.markdown('<div class="hero-title">Financial Market Analysis Lab</div>', unsafe_allow_html=True)
     st.markdown('<div class="hero-rule"></div>', unsafe_allow_html=True)
@@ -176,23 +206,55 @@ def main():
     render_market_chart()
 
 
+cookie_manager = stx.CookieManager(key="stock_predictor_navigation")
+preferences = _read_navigation_preferences(
+    cookie_manager.get("stock_predictor_navigation")
+)
+
+requested_page = st.query_params.get("_selected_page")
+if requested_page not in {"Home", "Dashboard", "Analysis", "Backtester", "AI"}:
+    requested_page = None
+
+current_path = urlparse(st.context.url or "").path.rstrip("/")
+restore_page = preferences["page"] if not requested_page and not current_path else None
+default_page = requested_page or restore_page or "Home"
+
 pages = [
-    st.Page(main, title="Home", icon="🏠", default=True),
-    st.Page("pages/02_Dashboard.py", title="Dashboard", icon="🌎"),
-    st.Page("pages/03_Analysis.py", title="Analysis", icon="🔍"),
-    st.Page("pages/04_Backtester.py", title="Backtester", icon="🧪"),
-    st.Page("pages/01_Ai.py", title="AI", icon="🤖"),
+    st.Page(main, title="Home", icon="🏠", default=default_page == "Home"),
+    st.Page("pages/02_Dashboard.py", title="Dashboard", icon="🌎", default=default_page == "Dashboard"),
+    st.Page("pages/03_Analysis.py", title="Analysis", icon="🔍", default=default_page == "Analysis"),
+    st.Page("pages/04_Backtester.py", title="Backtester", icon="🧪", default=default_page == "Backtester"),
+    st.Page("pages/01_Ai.py", title="AI", icon="🤖", default=default_page == "AI"),
 ]
 
 page = st.navigation(pages, position="hidden")
 
+if "market" not in st.session_state and "market" not in st.query_params and preferences["market"]:
+    st.session_state.market = preferences["market"]
+if "ticker" not in st.session_state and "ticker" not in st.query_params and preferences["ticker"]:
+    st.session_state.ticker = preferences["ticker"]
+
 render_sidebar()
+cookie_manager.set(
+    "stock_predictor_navigation",
+    json.dumps({
+        "page": page.title,
+        "market": st.session_state.market,
+        "ticker": st.session_state.ticker,
+    }),
+    max_age=24 * 60 * 60,
+    secure=(st.context.url or "").startswith("https://"),
+    same_site="lax",
+    key="save_stock_predictor_navigation",
+)
+
 with st.sidebar:
     for nav_page in pages:
         if st.button(nav_page.title, key=f"navigate_{nav_page.title}", width="stretch"):
             query_params = {
                 "market": st.session_state.market,
                 "ticker": st.session_state.ticker,
+                "_selected_page": nav_page.title,
             }
             st.switch_page(nav_page, query_params=query_params)
 

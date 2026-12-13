@@ -23,6 +23,7 @@ def _save_ticker_selection() -> None:
 def _reset_session() -> None:
     st.session_state.user = None
     st.session_state.auth_email = None
+    st.session_state.profile_mapping_error = None
     st.session_state.paper_balance = 1_000_000.0
     st.session_state.paper_holdings = {}
     st.session_state.paper_history = []
@@ -82,9 +83,18 @@ def render_account_section():
 
     if st.session_state.get("auth_email") == email:
         username = st.session_state.get("user")
+        mapping_error = st.session_state.get("profile_mapping_error")
     else:
         try:
             username = db.get_username_by_email(email)
+            mapping_error = None
+            st.session_state.profile_mapping_error = None
+        except db.AmbiguousProfileEmailError:
+            logger.error("Multiple Supabase profiles match the verified Google email")
+            _reset_session()
+            st.session_state.auth_email = email
+            st.session_state.profile_mapping_error = "ambiguous"
+            mapping_error = "ambiguous"
         except Exception:
             logger.exception("Google account lookup in Supabase failed")
             _reset_session()
@@ -92,8 +102,17 @@ def render_account_section():
             st.button("Sign out", width="stretch", on_click=st.logout)
             return
 
+    if mapping_error == "ambiguous":
+        st.error(
+            "Multiple Supabase profiles match this Google email. "
+            "An administrator must resolve the duplicate profiles before sign-in."
+        )
+        st.button("Sign out", width="stretch", on_click=st.logout)
+        return
+
     if not username:
         _reset_session()
+        st.session_state.auth_email = email
         st.error("No existing profile matches this Google email.")
         st.button("Sign out", width="stretch", on_click=st.logout)
         return
