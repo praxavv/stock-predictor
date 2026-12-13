@@ -10,8 +10,6 @@ root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(root_dir)
 sys.path.append(os.path.join(root_dir, 'app'))
 
-from components.components import render_sidebar
-
 # Page Configuration
 st.set_page_config(
     page_title="Financial Market Analysis Lab",
@@ -19,6 +17,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+from components.components import render_sidebar
 
 # Styling
 st.markdown("""
@@ -153,8 +153,6 @@ def render_market_chart():
 
 
 def main():
-    render_sidebar()
-
     st.markdown('<div class="hero-title">Financial Market Analysis Lab</div>', unsafe_allow_html=True)
     st.markdown('<div class="hero-rule"></div>', unsafe_allow_html=True)
 
@@ -178,5 +176,15 @@ def main():
     render_market_chart()
 
 
-if __name__ == "__main__":
-    main()
+pages = [
+    st.Page(main, title="Home", icon="🏠", default=True),
+    st.Page("pages/02_Dashboard.py", title="Dashboard", icon="🌎"),
+    st.Page("pages/03_Analysis.py", title="Analysis", icon="🔍"),
+    st.Page("pages/04_Backtester.py", title="Backtester", icon="🧪"),
+    st.Page("pages/01_Ai.py", title="AI", icon="🤖"),
+]
+
+page = st.navigation(pages)
+
+render_sidebar()
+page.run()

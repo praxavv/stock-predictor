@@ -1,151 +1,30 @@
 import sys
 import os
-import yfinance as yf
+
 root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 if os.path.join(root_dir, "app") not in sys.path:
     sys.path.insert(0, os.path.join(root_dir, "app"))
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime
-from core.analytics.data_service import get_stock_data, get_company_info
+from core.analytics.data_service import (
+    get_stock_data,
+    get_company_info,
+    get_batch_prices,
+    get_live_price,
+    get_heatmap_data,
+)
 from core.analytics.technical import calculate_technical_indicators, get_latest_metrics
 from core.prediction.predictor import train_alpha_model, predict_signal
-from components.components import render_sidebar, render_metric_cards, account_management_dialog
+from components.components import render_metric_cards, account_management_dialog
 from core.config import MARKET_SEGMENTS, COLOR_PALETTE, SECTOR_ORDER
 from core.ai_engine import ask_ai
-import core.database as db
 
-st.set_page_config(page_title="Pranav's Lab", layout="wide")
-
-# --- PAPER TRADING ENGINE ---
-def init_paper_trading():
-    if "user" not in st.session_state:
-        st.session_state.user = None
-
-def initialize_user_session():
-    # Create session defaults only once
-    if "user" not in st.session_state:
-        st.session_state.user = None
-
-    if "paper_balance" not in st.session_state:
-        st.session_state.paper_balance = 1000000.0
-
-    if "paper_holdings" not in st.session_state:
-        st.session_state.paper_holdings = {}
-
-    if "paper_history" not in st.session_state:
-        st.session_state.paper_history = []       
-
-    # If logged in, ALWAYS reload latest data from DB
-    if st.session_state.user:
-        data = db.get_user_data(st.session_state.user)
-
-        if data:
-            st.session_state.paper_balance = data["balance"]
-            st.session_state.paper_holdings = data["holdings"]
-            st.session_state.paper_history = data["history"]
-
-initialize_user_session()             
-
-
-def login_user(username, password):
-    if db.authenticate_user(username, password):
-
-        # Save logged-in user
-        st.session_state.user = username
-
-        # Load account data
-        data = db.get_user_data(username)
-
-        if data:
-            st.session_state.paper_balance = data["balance"]
-            st.session_state.paper_holdings = data["holdings"]
-            st.session_state.paper_history = data["history"]
-
-        return True
-
-    return False
-
-
-def logout_user():
-    st.session_state.user = None
-    st.session_state.paper_balance = 1000000.0
-    st.session_state.paper_holdings = {}
-    st.session_state.paper_history = {}
-
-    # Migration/Normalization of history data
-    if "paper_history" in st.session_state and st.session_state.paper_history:
-        cleaned_history = []
-        for entry in st.session_state.paper_history:
-            new_entry = entry.copy()
-            # Rename "Time" to "Date/Time" if it exists
-            if "Time" in new_entry and "Date/Time" not in new_entry:
-                new_entry["Date/Time"] = new_entry.pop("Time")
-            
-            # Remove seconds if present in "Date/Time"
-            if "Date/Time" in new_entry:
-                dt_str = str(new_entry["Date/Time"])
-                if ":" in dt_str and len(dt_str.split(":")) > 2: # Has HH:MM:SS
-                    parts = dt_str.split(":")
-                    new_entry["Date/Time"] = f"{parts[0]}:{parts[1]}"
-                    # If it was just time, append a placeholder date since we don't know it
-                    if "," not in dt_str:
-                        new_entry["Date/Time"] += ", (Prev Trade)"
-            
-            cleaned_history.append(new_entry)
-        st.session_state.paper_history = cleaned_history
-
-    if "portfolio_history" not in st.session_state:
-        st.session_state.portfolio_history = pd.DataFrame(columns=["Timestamp", "TotalValue"])
-
-@st.cache_data(ttl=60)
-def get_live_price(ticker):
-    try:
-        data = yf.download(ticker, period="1d", interval="1m", progress=False)
-        if data.empty:
-            return None
-        if isinstance(data.columns, pd.MultiIndex):
-            data.columns = data.columns.get_level_values(0)
-        return float(data['Close'].iloc[-1])
-    except:
-        return None
-
-@st.cache_data(ttl=300)
-def get_batch_prices(tickers):
-    if not tickers:
-        return {}
-
-    def _fetch(period, interval):
-        raw = yf.download(tickers, period=period, interval=interval, progress=False)
-        found = {}
-        if raw.empty:
-            return found
-        if isinstance(raw.columns, pd.MultiIndex):
-            close_df = raw["Close"]
-            for t in tickers:
-                if t in close_df.columns:
-                    s = close_df[t].dropna()
-                    if not s.empty:
-                        found[t] = float(s.iloc[-1])
-        else:
-            s = raw["Close"].dropna()
-            if not s.empty and len(tickers) == 1:
-                found[tickers[0]] = float(s.iloc[-1])
-        return found
-
-    try:
-        prices = _fetch("1d", "1m")
-        missing = [t for t in tickers if t not in prices]
-        if missing:
-            # Fallback to 5d/15m outside active 1m market hours
-            prices.update(_fetch("5d", "15m"))
-        return prices
-    except Exception:
-        return {}
 
 def render_trading_terminal(ticker, currency_symbol):
     st.markdown("---")
@@ -185,7 +64,7 @@ def render_trading_terminal(ticker, currency_symbol):
                 cost = price * qty
                 
                 if side == "BUY":
-                    if st.button(f"Confirm BUY ({currency_symbol}{cost:,.2f})", type="primary", use_container_width=True):
+                    if st.button(f"Confirm BUY ({currency_symbol}{cost:,.2f})", type="primary", width="stretch"):
                         if not st.session_state.user:
                             account_management_dialog()
                         elif st.session_state.paper_balance >= cost:
@@ -208,7 +87,7 @@ def render_trading_terminal(ticker, currency_symbol):
                             st.rerun()
                         else: st.error("Low Balance")
                 else:
-                    if st.button(f"Confirm SELL ({currency_symbol}{cost:,.2f})", type="secondary", use_container_width=True):
+                    if st.button(f"Confirm SELL ({currency_symbol}{cost:,.2f})", type="secondary", width="stretch"):
                         if not st.session_state.user:
                             account_management_dialog()
                         elif ticker in st.session_state.paper_holdings and st.session_state.paper_holdings[ticker]['quantity'] >= qty:
@@ -233,7 +112,7 @@ def render_trading_terminal(ticker, currency_symbol):
             if not data.empty:
                 fig = go.Figure(data=[go.Scatter(x=data.index, y=data['Close'], mode="lines", name="Close")])
                 fig.update_layout(template="plotly_dark", height=250, margin=dict(l=0,r=0,t=0,b=0), xaxis_rangeslider_visible=False)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
     with tab_port:
         if st.session_state.paper_holdings:
@@ -252,29 +131,48 @@ def render_trading_terminal(ticker, currency_symbol):
                     "P&L": f"{pnl:.2f}",
                     "Change %": f"{((cp / d['avg_price']) - 1) * 100:.2f}%"
                 })
-            st.dataframe(pd.DataFrame(df_h), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(df_h), width="stretch", hide_index=True)
         else:
             st.info("No active holdings.")
         
         if st.session_state.paper_history:
             st.markdown("---")
             st.write("**Trade History**")
-            st.dataframe(pd.DataFrame(st.session_state.paper_history[::-1]), use_container_width=True, hide_index=True)
 
-@st.cache_data(ttl=300)
-def get_heatmap_data(tickers):
-    if not tickers:
-        return pd.DataFrame()
-    try:
-        df = yf.download(tickers, period="5d", interval="1d", group_by="column", progress=False)
-        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()            
+            avg_cost = {}
+            qty_held = {}
+            rows = []
 
+            for trade in st.session_state.paper_history:
+                ticker = trade["Ticker"]
+                side = trade["Type"]
+                qty = float(trade["Qty"])
+                price = float(trade["Price"])
+
+                cur_qty = qty_held.get(ticker, 0.0)
+                cur_avg = avg_cost.get(ticker, price)
+                ret_str = ""
+
+                if side == "BUY":
+                    new_qty = cur_qty + qty
+                    avg_cost[ticker] = ((cur_avg * cur_qty) + (price * qty)) / new_qty if new_qty > 0 else price
+                    qty_held[ticker] = new_qty
+                elif side == "SELL":
+                    realized_return = (price - cur_avg) * qty
+                    ret_pct = ((price - cur_avg) / cur_avg) * 100 if cur_avg > 0 else 0.0
+                    ret_str = f"{realized_return:+.2f}  | {ret_pct:+.2f}%"
+                    qty_held[ticker] = max(0.0, cur_qty - qty)
+
+                row = dict(trade)
+                row["Price"] = f"{price:.2f}"
+                row["Return"] = ret_str
+                rows.append(row)
+
+            st.dataframe(pd.DataFrame(rows[::-1]), width="stretch", hide_index=True)
 
 def main():
-    init_paper_trading()
-    ticker, market = render_sidebar()
+    ticker = st.session_state["ticker"]
+    market = st.session_state["market"]
     currency_symbol = "₹" if market == "INDIA" or ticker.endswith((".NS", ".BO")) else "$"
     
     st.title("🌎 Market Intelligence Dashboard")
@@ -433,7 +331,7 @@ def main():
                 font_color="white",
                 uniformtext=dict(minsize=10, mode='hide')
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
     else:
         st.info("📊 Heatmap: Awaiting next session data sync...")
 

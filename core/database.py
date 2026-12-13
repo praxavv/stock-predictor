@@ -9,8 +9,10 @@ Required Streamlit secrets (`.streamlit/secrets.toml`):
     url = "https://<project>.supabase.co"
     key = "<service-role-or-anon-key>"
 
-Required Supabase tables — run `scripts/supabase_schema.sql` once in the
-Supabase SQL editor before first use.
+Required Supabase tables:
+  - users (username, email, password, balance)
+  - portfolios (username, holdings, history)
+  - auth_tokens (token, username)
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -20,10 +22,6 @@ import streamlit as st
 from supabase import create_client, Client
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Client — cached for the lifetime of the server process
-# ─────────────────────────────────────────────────────────────────────────────
-
 @st.cache_resource(show_spinner=False)
 def _get_client() -> Client:
     """Return a cached Supabase client. Reads credentials from st.secrets."""
@@ -32,18 +30,10 @@ def _get_client() -> Client:
     return create_client(url, key)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Public API shim — init_db() is a no-op; tables live in Supabase.
-# ─────────────────────────────────────────────────────────────────────────────
-
 def init_db() -> None:
-    """No-op. Tables are managed in Supabase (see scripts/supabase_schema.sql)."""
+    """No-op. Tables are managed in Supabase."""
     pass
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Password helpers
-# ─────────────────────────────────────────────────────────────────────────────
 
 def _hash_password(password: str) -> str:
     """Hash a plain-text password with bcrypt. Returns a str-encoded hash."""
@@ -51,29 +41,19 @@ def _hash_password(password: str) -> str:
 
 
 def _verify_password(password: str, stored_hash: str) -> bool:
-    """
-    Verify a password against a stored hash.
-
-    Supports:
-      • bcrypt  ($2b$, $2a$, $2y$ prefixes)  — the current standard
-      • SHA-256 (64-char hex)                 — legacy, migrated on first login
-    """
+    """Verify a password against a bcrypt or legacy SHA-256 hash."""
     if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
         try:
             return bcrypt.checkpw(password.encode(), stored_hash.encode())
         except Exception:
             return False
-    # Legacy SHA-256 fallback (used only during migration window)
     return hashlib.sha256(password.encode()).hexdigest() == stored_hash
 
 
 def _upgrade_to_bcrypt(username: str, password: str, stored_hash: str) -> None:
-    """
-    Silently re-hash a legacy SHA-256 password to bcrypt on successful login.
-    Non-critical — a failure here is logged but does not break auth.
-    """
+    """Silently re-hash a legacy SHA-256 password to bcrypt on successful login."""
     if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
-        return  # Already bcrypt; nothing to do
+        return
 
     new_hash = _hash_password(password)
     try:
@@ -82,24 +62,13 @@ def _upgrade_to_bcrypt(username: str, password: str, stored_hash: str) -> None:
             .eq("username", username) \
             .execute()
     except Exception as exc:
-        # Non-fatal — user is logged in; hash upgrade retried on next login
         st.warning(f"Password upgrade deferred: {exc}", icon="⚠️")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Public database functions (same signatures as the old SQLite version)
-# ─────────────────────────────────────────────────────────────────────────────
-
 def create_user(username: str, email: str, password: str) -> bool:
-    """
-    Register a new user.
-
-    Returns True on success, False if the username already exists or on error.
-    """
+    """Register a new user in Supabase."""
     client = _get_client()
     try:
-        # Guard against duplicate usernames (Supabase PK would also catch this,
-        # but checking first gives us a cleaner error path).
         existing = (
             client.table("users")
             .select("username")
@@ -113,7 +82,7 @@ def create_user(username: str, email: str, password: str) -> bool:
             "username": username,
             "email":    email,
             "password": _hash_password(password),
-            "balance":  1_000_000.0,
+            "balance":  1000000.0,
         }).execute()
 
         client.table("portfolios").insert({
@@ -124,18 +93,13 @@ def create_user(username: str, email: str, password: str) -> bool:
 
         return True
 
-    except Exception as exc:  # TODO: remove before final deploy
+    except Exception as exc:
         st.error(f"Signup database error: {type(exc).__name__}: {exc}")
         return False
 
 
 def authenticate_user(username: str, password: str) -> bool:
-    """
-    Verify credentials. Silently upgrades legacy SHA-256 hashes to bcrypt
-    on the first successful login.
-
-    Returns True on success, False otherwise.
-    """
+    """Verify credentials and upgrade legacy hashes to bcrypt."""
     client = _get_client()
     try:
         result = (
@@ -160,12 +124,7 @@ def authenticate_user(username: str, password: str) -> bool:
 
 
 def get_user_data(username: str) -> dict | None:
-    """
-    Fetch balance, holdings, and trade history for a user.
-
-    Returns a dict  ``{"balance": float, "holdings": dict, "history": list}``
-    or None if the user does not exist.
-    """
+    """Fetch balance, holdings, and trade history for a user."""
     client = _get_client()
     try:
         user_res = (
@@ -177,7 +136,7 @@ def get_user_data(username: str) -> dict | None:
         if not user_res.data:
             return None
 
-        balance = float(user_res.data[0]["balance"])
+        balance = round(float(user_res.data[0]["balance"]), 2)
 
         port_res = (
             client.table("portfolios")
@@ -204,16 +163,12 @@ def save_user_data(
     holdings: dict,
     history:  list,
 ) -> None:
-    """
-    Persist balance, holdings, and trade history for a user.
-
-    Supabase's JSONB columns accept Python dicts/lists directly —
-    no manual json.dumps required.
-    """
+    """Persist rounded balance, holdings, and trade history for a user."""
     client = _get_client()
+    clean_balance = round(float(balance), 2)
     try:
         client.table("users") \
-            .update({"balance": balance}) \
+            .update({"balance": clean_balance}) \
             .eq("username", username) \
             .execute()
 
@@ -223,9 +178,52 @@ def save_user_data(
             .execute()
 
     except Exception:
-        pass  # Non-fatal; will retry on the next trade action
+        pass
 
 
-# Legacy call at module level kept for backward compatibility —
-# now a no-op but won't break any import that relied on it.
+def save_auth_token(username: str, token: str) -> None:
+    """Store a session token for a logged-in user."""
+    client = _get_client()
+    try:
+        client.table("auth_tokens").insert({
+            "token": token,
+            "username": username,
+        }).execute()
+    except Exception:
+        pass
+
+
+def get_user_by_token(token: str) -> str | None:
+    """Look up the username associated with a session token."""
+    if not token:
+        return None
+    client = _get_client()
+    try:
+        res = (
+            client.table("auth_tokens")
+            .select("username")
+            .eq("token", token)
+            .execute()
+        )
+        if res.data:
+            return res.data[0]["username"]
+        return None
+    except Exception:
+        return None
+
+
+def delete_auth_token(token: str) -> None:
+    """Delete a session token on logout."""
+    if not token:
+        return
+    client = _get_client()
+    try:
+        client.table("auth_tokens") \
+            .delete() \
+            .eq("token", token) \
+            .execute()
+    except Exception:
+        pass
+
+
 init_db()

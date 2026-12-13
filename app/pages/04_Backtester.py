@@ -7,13 +7,12 @@ import streamlit as st
 from core.analytics.data_service import get_stock_data
 from core.analytics.technical import calculate_technical_indicators
 from core.analytics.engine import backtest_strategy
-from components.components import render_sidebar, render_backtest_report
+from components.components import render_backtest_report
 from components.charts import plot_backtest_performance
 
-st.set_page_config(page_title="Pranav's Lab", layout="wide")
-
 def main():
-    ticker, market = render_sidebar()
+    ticker = st.session_state["ticker"]
+    market = st.session_state["market"]
     
     st.title("🧪 Backtesting Engine")
     st.caption(f"Strategy validation and risk auditing for {ticker} ({market})")
@@ -41,7 +40,7 @@ def main():
     st.markdown("---")
     
     fig_perf = plot_backtest_performance(results)
-    st.plotly_chart(fig_perf, use_container_width=True)
+    st.plotly_chart(fig_perf, width="stretch")
     
     # 4. Strategy Log
     with st.expander("Strategy Execution Log"):

@@ -73,6 +73,8 @@ Built with a focus on data integrity and modularity:
     ```bash
     streamlit run app/app.py
     ```
+    Use this entrypoint for all pages; it owns shared navigation and market
+    selection state.
 
 ---
 *Developed by Pranav as a rigorous environment for financial innovation and experimental data science.*

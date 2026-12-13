@@ -6,13 +6,11 @@ sys.path.append(os.path.join(root_dir, "app"))
 import streamlit as st
 from core.analytics.data_service import get_stock_data
 from core.analytics.technical import calculate_technical_indicators
-from components.components import render_sidebar
 from components.charts import plot_main_price_chart, plot_rsi
 
-st.set_page_config(page_title="Pranav's Lab", layout="wide")
-
 def main():
-    ticker, market = render_sidebar()
+    ticker = st.session_state["ticker"]
+    market = st.session_state["market"]
     
     st.title("🔍 Technical Analysis")
     st.caption(f"Deep-dive charting for {ticker} ({market})")
@@ -37,11 +35,11 @@ def main():
         
     # 3. Main Chart
     fig_price = plot_main_price_chart(data, ticker)
-    st.plotly_chart(fig_price, use_container_width=True)
+    st.plotly_chart(fig_price, width="stretch")
     
     # 4. RSI Subplot
     fig_rsi = plot_rsi(data)
-    st.plotly_chart(fig_rsi, use_container_width=True)
+    st.plotly_chart(fig_rsi, width="stretch")
     
     # 5. Data View (Institutional Grid)
     with st.expander("View Institutional Price Feed"):

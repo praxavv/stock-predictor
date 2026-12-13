@@ -16,26 +16,12 @@ from core.prediction.predictor import (
     train_alpha_model,
     predict_signal
 )
-from components.components import render_sidebar
 from core.ai_engine import ask_ai
 from core.ai.rag_service import refresh_news, get_ai_summary
 
 
-# ==========================================
-# PAGE CONFIG
-# ==========================================
-
-st.set_page_config(
-    page_title="Neurex AI",
-    layout="wide"
-)
-
-
-# ==========================================
-# SIDEBAR
-# ==========================================
-
-ticker, market = render_sidebar()
+ticker = st.session_state["ticker"]
+market = st.session_state["market"]
 
 
 # ==========================================
