@@ -212,21 +212,45 @@ preferences = _read_navigation_preferences(
     cookie_manager.get("stock_predictor_navigation")
 )
 
+VALID_PAGES = {"Home", "Dashboard", "Analysis", "Backtester", "AI"}
+
+
+def build_pages(default_page):
+    return [
+        st.Page(main, title="Home", icon="🏠", default=default_page == "Home"),
+        st.Page("pages/02_Dashboard.py", title="Dashboard", icon="🌎", default=default_page == "Dashboard"),
+        st.Page("pages/03_Analysis.py", title="Analysis", icon="🔍", default=default_page == "Analysis"),
+        st.Page("pages/04_Backtester.py", title="Backtester", icon="🧪", default=default_page == "Backtester"),
+        st.Page("pages/01_Ai.py", title="AI", icon="🤖", default=default_page == "AI"),
+    ]
+
+
+# Count reruns in this session. CookieManager returns None on its first render
+# and triggers a rerun once hydrated, so by the second run the cookie is trustworthy.
+st.session_state["_nav_runs"] = st.session_state.get("_nav_runs", 0) + 1
+
 requested_page = st.query_params.get("_selected_page")
-if requested_page not in {"Home", "Dashboard", "Analysis", "Backtester", "AI"}:
+if requested_page not in VALID_PAGES:
     requested_page = None
 
-current_path = urlparse(st.context.url or "").path.rstrip("/")
-restore_page = preferences["page"] if not requested_page and not current_path else None
+# Fallback for when the cookie hasn't hydrated yet: the page tracked in this session.
+session_page = st.session_state.get("active_page")
+if session_page not in VALID_PAGES:
+    session_page = None
+
+current_path = urlparse(st.context.url or "").path.strip("/")
+
+# A path that matches a real page (e.g. /dashboard) is an explicit deep link and
+# is respected. Anything else (empty path, or an unknown path such as a post-login
+# redirect target) falls through to restoring the last visited page.
+known_paths = {p.url_path.strip("/") for p in build_pages("Home") if p.url_path}
+is_deep_link = current_path in known_paths
+
+saved_page = session_page or preferences["page"]
+restore_page = saved_page if not requested_page and not is_deep_link else None
 default_page = requested_page or restore_page or "Home"
 
-pages = [
-    st.Page(main, title="Home", icon="🏠", default=default_page == "Home"),
-    st.Page("pages/02_Dashboard.py", title="Dashboard", icon="🌎", default=default_page == "Dashboard"),
-    st.Page("pages/03_Analysis.py", title="Analysis", icon="🔍", default=default_page == "Analysis"),
-    st.Page("pages/04_Backtester.py", title="Backtester", icon="🧪", default=default_page == "Backtester"),
-    st.Page("pages/01_Ai.py", title="AI", icon="🤖", default=default_page == "AI"),
-]
+pages = build_pages(default_page)
 
 page = st.navigation(pages, position="hidden")
 
@@ -240,25 +264,38 @@ if restore_page and restore_page != "Home":
     st.switch_page(
         target_page,
         query_params={
-            "market": preferences["market"] or st.session_state.get("market", "USA"),
-            "ticker": preferences["ticker"] or st.session_state.get("ticker", "AAPL"),
+            "market": st.session_state.get("market") or preferences["market"] or "USA",
+            "ticker": st.session_state.get("ticker") or preferences["ticker"] or "AAPL",
             "_selected_page": restore_page,
         },
     )
 
 render_sidebar()
-cookie_manager.set(
-    "stock_predictor_navigation",
-    json.dumps({
-        "page": page.title,
-        "market": st.session_state.market,
-        "ticker": st.session_state.ticker,
-    }),
-    max_age=24 * 60 * 60,
-    secure=(st.context.url or "").startswith("https://"),
-    same_site="lax",
-    key="save_stock_predictor_navigation",
+
+# Only persist once the page is known for certain. On the first run the cookie
+# may not have hydrated, so "Home" would just be the fallback and writing it
+# would overwrite the saved page before it can be restored.
+navigation_settled = bool(
+    requested_page
+    or is_deep_link
+    or session_page
+    or preferences["page"]
+    or st.session_state["_nav_runs"] >= 2
 )
+if navigation_settled:
+    st.session_state["active_page"] = page.title
+    cookie_manager.set(
+        "stock_predictor_navigation",
+        json.dumps({
+            "page": page.title,
+            "market": st.session_state.market,
+            "ticker": st.session_state.ticker,
+        }),
+        max_age=24 * 60 * 60,
+        secure=(st.context.url or "").startswith("https://"),
+        same_site="lax",
+        key="save_stock_predictor_navigation",
+    )
 
 with st.sidebar:
     for nav_page in pages:

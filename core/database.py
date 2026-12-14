@@ -15,10 +15,8 @@ Required Supabase tables:
 ─────────────────────────────────────────────────────────────────────────────
 """
 
-import hashlib
-import bcrypt
 import streamlit as st
-from supabase import create_client, Client
+from supabase import Client, create_client
 
 
 class AmbiguousProfileEmailError(ValueError):
@@ -31,99 +29,6 @@ def _get_client() -> Client:
     url: str = st.secrets["supabase"]["url"]
     key: str = st.secrets["supabase"]["key"]
     return create_client(url, key)
-
-
-def init_db() -> None:
-    """No-op. Tables are managed in Supabase."""
-    pass
-
-
-def _hash_password(password: str) -> str:
-    """Hash a plain-text password with bcrypt. Returns a str-encoded hash."""
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-
-
-def _verify_password(password: str, stored_hash: str) -> bool:
-    """Verify a password against a bcrypt or legacy SHA-256 hash."""
-    if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
-        try:
-            return bcrypt.checkpw(password.encode(), stored_hash.encode())
-        except Exception:
-            return False
-    return hashlib.sha256(password.encode()).hexdigest() == stored_hash
-
-
-def _upgrade_to_bcrypt(username: str, password: str, stored_hash: str) -> None:
-    """Silently re-hash a legacy SHA-256 password to bcrypt on successful login."""
-    if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
-        return
-
-    new_hash = _hash_password(password)
-    try:
-        _get_client().table("users") \
-            .update({"password": new_hash}) \
-            .eq("username", username) \
-            .execute()
-    except Exception as exc:
-        st.warning(f"Password upgrade deferred: {exc}", icon="⚠️")
-
-
-def create_user(username: str, email: str, password: str) -> bool:
-    """Register a new user in Supabase."""
-    client = _get_client()
-    try:
-        existing = (
-            client.table("users")
-            .select("username")
-            .eq("username", username)
-            .execute()
-        )
-        if existing.data:
-            return False
-
-        client.table("users").insert({
-            "username": username,
-            "email":    email,
-            "password": _hash_password(password),
-            "balance":  1000000.0,
-        }).execute()
-
-        client.table("portfolios").insert({
-            "username": username,
-            "holdings": {},
-            "history":  [],
-        }).execute()
-
-        return True
-
-    except Exception as exc:
-        st.error(f"Signup database error: {type(exc).__name__}: {exc}")
-        return False
-
-
-def authenticate_user(username: str, password: str) -> bool:
-    """Verify credentials and upgrade legacy hashes to bcrypt."""
-    client = _get_client()
-    try:
-        result = (
-            client.table("users")
-            .select("password")
-            .eq("username", username)
-            .execute()
-        )
-        if not result.data:
-            return False
-
-        stored_hash: str = result.data[0]["password"]
-
-        if _verify_password(password, stored_hash):
-            _upgrade_to_bcrypt(username, password, stored_hash)
-            return True
-
-        return False
-
-    except Exception:
-        return False
 
 
 def get_username_by_email(email: str) -> str | None:
@@ -179,9 +84,9 @@ def get_user_data(username: str) -> dict | None:
         if not port_res.data:
             return {"balance": balance, "holdings": {}, "history": []}
 
-        port     = port_res.data[0]
+        port = port_res.data[0]
         holdings = port["holdings"] if isinstance(port["holdings"], dict) else {}
-        history  = port["history"]  if isinstance(port["history"],  list) else []
+        history = port["history"] if isinstance(port["history"], list) else []
 
         return {"balance": balance, "holdings": holdings, "history": history}
 
@@ -191,26 +96,15 @@ def get_user_data(username: str) -> dict | None:
 
 def save_user_data(
     username: str,
-    balance:  float,
+    balance: float,
     holdings: dict,
-    history:  list,
+    history: list,
 ) -> None:
     """Persist rounded balance, holdings, and trade history for a user."""
     client = _get_client()
     clean_balance = round(float(balance), 2)
     try:
-        client.table("users") \
-            .update({"balance": clean_balance}) \
-            .eq("username", username) \
-            .execute()
-
-        client.table("portfolios") \
-            .update({"holdings": holdings, "history": history}) \
-            .eq("username", username) \
-            .execute()
-
+        client.table("users").update({"balance": clean_balance}).eq("username", username).execute()
+        client.table("portfolios").update({"holdings": holdings, "history": history}).eq("username", username).execute()
     except Exception:
         pass
-
-
-init_db()
